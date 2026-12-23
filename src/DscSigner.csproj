@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>DSC Signer</AssemblyName>
+    <RootNamespace>DscSigner</RootNamespace>
+    <Version>0.1.0</Version>
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.2" />
+    <!-- Keep at 6.2.4: this version is MIT, 6.5 and later are AGPL. -->
+    <PackageReference Include="PDFsharp" Version="[6.2.4]" />
+    <!-- 5.2.0 is the newest that shares SkiaSharp 3 with Avalonia. PDFium itself is kept newer below. -->
+    <PackageReference Include="PDFtoImage" Version="[5.2.0]" />
+    <PackageReference Include="bblanchon.PDFium.Win32" Version="160.0.8193" />
+    <PackageReference Include="bblanchon.PDFium.Linux" Version="160.0.8193" />
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.16" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Assets/LiberationSans-Regular.ttf" LogicalName="SignatureFont.ttf" />
+  </ItemGroup>
+</Project>
