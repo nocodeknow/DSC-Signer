@@ -2,7 +2,7 @@
 
 Windows app that signs a PDF with a DSC on a USB token. First target: ePass2003.
 
-**Status:** version 0.1.0, built and tested on Linux with throwaway certificates. **Not yet tested on Windows or with a real token.**
+**Status:** version 0.1.0. Automated tests pass on Windows and Linux with throwaway certificates. **Not yet tested with a real USB token.**
 
 ## Download
 
