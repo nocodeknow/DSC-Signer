@@ -2,7 +2,7 @@
 
 Windows app that signs a PDF with a DSC on a USB token. First target: ePass2003.
 
-**Status:** version 0.1.0. Automated tests pass on Windows and Linux with throwaway certificates. **Not yet tested with a real USB token.**
+**Status:** version 0.2.0. Tests pass with throwaway certificates. **Not yet confirmed with a real USB token.**
 
 ## Download
 
@@ -12,12 +12,17 @@ Get `DSC-Signer.exe` from the [Releases page](https://github.com/nocodeknow/DSC-
 
 1. Plug in the token. Its driver (ePass2003 software) must be installed.
 2. Run `DSC-Signer.exe`. Nothing else needs installing.
-3. Open a PDF, drag a box where the signature should go, choose the certificate, press **Sign and save**.
-4. Enter the PIN in the token's own window. This app never sees the PIN.
+3. Open a PDF and drag a box where the signature should go. In TDS certificates the box is placed for you (see below).
+4. Choose the certificate and press **Sign and save**.
+5. Enter the PIN in the token's own window. This app never sees the PIN.
 
 The original PDF is never changed. The signed copy is checked before it is saved.
 
 Adobe Reader may say "validity unknown" until the Indian CCA root certificate is trusted on that PC. That is about trust settings, not a broken signature.
+
+## Automatic placing
+
+In TDS certificates (tested with Form 131) the app finds the empty cell under "Signature of person responsible for deduction of tax", opens that page and puts the box there. You can still drag a different box. If the layout is not the expected one, nothing is placed and you drag the box yourself.
 
 ## Not supported yet
 
@@ -56,4 +61,4 @@ The tests need `pdfsig` (package `poppler-utils`).
 
 ## Release
 
-Update `<Version>` in `src/DscSigner.csproj`, commit, then push a matching tag such as `v0.1.1`. GitHub tests, builds and publishes it.
+Run the tests, update `<Version>` in `src/DscSigner.csproj`, commit, then push a matching tag such as `v0.2.1`. GitHub builds and publishes it. It does not run the tests.

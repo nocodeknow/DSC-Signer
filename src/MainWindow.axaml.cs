@@ -21,6 +21,7 @@ public partial class MainWindow : Window
     string _path = "";
     int _page, _pageCount;
     SignatureBox? _box;
+    IReadOnlyList<SignaturePlace> _places = []; // found automatically
     Point? _dragStart;
     bool _busy;
 
@@ -99,19 +100,20 @@ public partial class MainWindow : Window
     public async Task OpenAsync(string path)
     {
         // Clear first: if this file is refused, the previous one must not stay open and get signed by mistake.
-        (_pdf, _box, _page, _pageCount, Title) = (null, null, 0, 0, "DSC Signer");
+        (_pdf, _box, _places, _page, _pageCount, Title) = (null, null, [], 0, 0, "DSC Signer");
         PageFrame.IsVisible = PageControls.IsVisible = false;
         EmptyText.IsVisible = true;
         await RunBusy("Opening…", async () =>
         {
             var pdf = await File.ReadAllBytesAsync(path);
-            var count = await Task.Run(() =>
+            var (count, places) = await Task.Run(() =>
             {
                 PdfSigner.CheckCanSign(pdf);
-                return Conversion.GetPageCount(pdf);
+                return (Conversion.GetPageCount(pdf), SignaturePlaces.Find(pdf));
             });
-            var image = await Render(pdf, 0);
-            (_pdf, _path, _page, _pageCount, _box) = (pdf, path, 0, count, null);
+            var page = places.Count > 0 ? places[0].Page : 0;
+            var image = await Render(pdf, page);
+            (_pdf, _path, _page, _pageCount, _places) = (pdf, path, page, count, places);
             ShowPage(image);
             Title = $"{Path.GetFileName(path)} - DSC Signer";
         });
@@ -122,7 +124,7 @@ public partial class MainWindow : Window
         await RunBusy("Loading page…", async () =>
         {
             var image = await Render(_pdf!, page);
-            (_page, _box) = (page, null);
+            _page = page;
             ShowPage(image);
         });
     }
@@ -146,10 +148,19 @@ public partial class MainWindow : Window
         PageFrame.Height = PageWidth * image.PixelSize.Height / image.PixelSize.Width;
         PageFrame.IsVisible = true;
         EmptyText.IsVisible = false;
-        BoxView.IsVisible = false;
         PageControls.IsVisible = _pageCount > 1;
         PageText.Text = $"Page {_page + 1} of {_pageCount}";
-        Scroller.Offset = default;
+
+        _box = _places.Where(p => p.Page == _page).Select(p => (SignatureBox?)p.Box).FirstOrDefault();
+        BoxView.IsVisible = false;
+        if (_box is { } box)
+        {
+            var area = new Rect(box.X * PageFrame.Width, box.Y * PageFrame.Height, box.Width * PageFrame.Width, box.Height * PageFrame.Height);
+            DrawBox(area);
+            UpdateLayout(); // the new page height must be known before scrolling
+            Scroller.Offset = new Vector(0, Math.Max(0, area.Center.Y - Scroller.Viewport.Height / 2));
+        }
+        else Scroller.Offset = default;
     }
 
     // ---- Drawing the signature box ----
@@ -275,7 +286,9 @@ public partial class MainWindow : Window
             : _box is null ? "Drag on the page to place the signature box."
             : certificate is null ? "Choose the certificate to sign with."
             : !inDate ? "This certificate is expired or not valid yet, so it cannot be used."
-            : "Ready to sign. Drag again to change the box.");
+            : !_places.Any(p => p.Page == _page && p.Box == _box) ? "Ready to sign. Drag again to change the box."
+            : _places.Count == 1 ? "Signature place found. Ready to sign. Drag on the page to use a different place."
+            : $"Found {_places.Count} signature places, on pages {string.Join(", ", _places.Select(p => p.Page + 1))}. Only the one shown here will be signed.");
     }
 
     void ShowStatus(string text) => (Status.Text, Status.Foreground) = (text, Brushes.Black);

@@ -36,6 +36,25 @@ if (group == "signing")
                 Expect(Near(area.X, box.X) && Near(area.Y, box.Y) && Near(area.Width, box.Width) && Near(area.Height, box.Height), $"drawn at {area}");
             });
 
+    await Check("TDS certificate: empty cell found on page 2", () =>
+    {
+        var place = SignaturePlaces.Find(Samples.TdsCertificate(0)).Single();
+        Expect(place.Page == 1, $"found on page {place.Page + 1}");
+        // The empty row runs from 420 to 440.
+        Expect(place.Box.Y > 419 / 842.0 && place.Box.Y + place.Box.Height < 441 / 842.0 && Near(place.Box.X, 285 / 595.0), $"found at {place.Box}");
+        return Task.CompletedTask;
+    });
+    await Check("TDS certificate shown sideways is left for manual placing", () =>
+    {
+        Expect(SignaturePlaces.Find(Samples.TdsCertificate(90)).Count == 0, "a place was guessed");
+        return Task.CompletedTask;
+    });
+    await Check("other PDFs and a missing Name row give no automatic place", () =>
+    {
+        Expect(SignaturePlaces.Find(Samples.Page(0, false)).Count == 0, "found in a plain page");
+        Expect(SignaturePlaces.Find(Samples.TdsCertificate(0, withName: false)).Count == 0, "found without the Name row");
+        return Task.CompletedTask;
+    });
     await Check("tampered file fails the final check", async () =>
     {
         var signed = await PdfSigner.SignAsync(Samples.Page(0, false), 0, box, signing);
@@ -77,15 +96,18 @@ if (group == "real")
             catch (SigningException e) { Interlocked.Increment(ref refused); Console.WriteLine($"  refused: {e.Message}"); return; }
             await Check($"real PDF #{Interlocked.Increment(ref ok)}", async () =>
             {
-                var signed = await PdfSigner.SignAsync(pdf, 0, box, signing);
-                var file = Path.Combine(output, $"real-{Guid.NewGuid():N}.pdf");
+                IReadOnlyList<SignaturePlace> places;
+                lock (output) places = SignaturePlaces.Find(pdf);
+                Console.WriteLine($"  {Path.GetFileName(path)}: places on pages [{string.Join(", ", places.Select(p => p.Page + 1))}]");
+                var (page, at) = places.Count > 0 ? (places[0].Page, places[0].Box) : (0, box);
+                var signed = await PdfSigner.SignAsync(pdf, page, at, signing);
+                var file = Path.Combine(output, "signed-" + Path.GetFileName(path));
                 File.WriteAllBytes(file, signed);
                 ExpectPdfsigValid(file);
                 lock (output) Expect(Conversion.GetPageCount(pdf) == Conversion.GetPageCount(signed), "page count changed");
                 SKRectI? outside;
-                lock (output) outside = ChangedOutside(pdf, signed, box);
+                lock (output) outside = ChangedOutside(pdf, signed, at, page);
                 Expect(outside is null, $"page content changed at {outside}");
-                File.Delete(file);
             });
         });
     Console.WriteLine($"real PDFs: {ok} tried, {refused} refused");
@@ -135,10 +157,19 @@ if (group == "window")
             Expect(status.Text!.Contains("already signed"), "status: " + status.Text);
             Expect(!sign.IsEnabled, "the previous PDF could still be signed after a refusal");
             window.CaptureRenderedFrame()!.Save(Path.Combine(output, "ui-4-refused.png"));
+            var tds = Path.Combine(output, "tds source.pdf");
+            File.WriteAllBytes(tds, Samples.TdsCertificate(0));
+            await window.OpenAsync(tds); // no dragging: the box must already be in place
+            Expect(sign.IsEnabled && status.Text!.StartsWith("Signature place found"), "status: " + status.Text);
+            Expect(window.FindControl<TextBlock>("PageText")!.Text == "Page 2 of 2", "wrong page shown");
+            window.CaptureRenderedFrame()!.Save(Path.Combine(output, "ui-5-auto.png"));
+            await window.SignToAsync(Path.Combine(output, "tds signed.pdf"));
+            Expect(status.Text!.StartsWith("Signed and saved"), "status: " + status.Text);
             window.Close();
             return true;
         }, CancellationToken.None);
         ExpectPdfsigValid(target);
+    ExpectPdfsigValid(Path.Combine(output, "tds signed.pdf"));
         var area = ChangedArea(File.ReadAllBytes(source), File.ReadAllBytes(target));
         Expect(Near(area.X, 450 / 820.0) && Near(area.Width, 300 / 820.0), $"drawn at {area}");
         Expect(!File.Exists(target + ".part"), "temporary file left behind");
@@ -177,12 +208,12 @@ static void ExpectPdfsigValid(string file)
     Expect(text.Contains("Signature is Valid") && text.Contains("Total document signed"), text + error.Result);
 }
 
-static SKBitmap Render(byte[] pdf) => Conversion.ToImage(pdf, page: 0, options: new PDFtoImage.RenderOptions(Width: 1000, WithAspectRatio: true, WithAnnotations: true, WithFormFill: true));
+static SKBitmap Render(byte[] pdf, int page) => Conversion.ToImage(pdf, page: page, options: new PDFtoImage.RenderOptions(Width: 1000, WithAspectRatio: true, WithAnnotations: true, WithFormFill: true));
 
-static IEnumerable<(int X, int Y, int W, int H)> Changes(byte[] before, byte[] after)
+static IEnumerable<(int X, int Y, int W, int H)> Changes(byte[] before, byte[] after, int page = 0)
 {
-    using var a = Render(before);
-    using var b = Render(after);
+    using var a = Render(before, page);
+    using var b = Render(after, page);
     if (a.Width != b.Width || a.Height != b.Height) throw new Exception("page size changed");
     for (var y = 0; y < a.Height; y++)
         for (var x = 0; x < a.Width; x++)
@@ -197,9 +228,9 @@ static Rect ChangedArea(byte[] before, byte[] after)
     return new Rect(new Point(c.Min(p => p.X) / w, c.Min(p => p.Y) / h), new Point((c.Max(p => p.X) + 1) / w, (c.Max(p => p.Y) + 1) / h));
 }
 
-static SKRectI? ChangedOutside(byte[] before, byte[] after, SignatureBox box)
+static SKRectI? ChangedOutside(byte[] before, byte[] after, SignatureBox box, int page)
 {
-    foreach (var (x, y, w, h) in Changes(before, after))
+    foreach (var (x, y, w, h) in Changes(before, after, page))
         if (x < box.X * w - 3 || x > (box.X + box.Width) * w + 3 || y < box.Y * h - 3 || y > (box.Y + box.Height) * h + 3)
             return new SKRectI(x, y, x, y);
     return null;
@@ -226,6 +257,30 @@ static class Samples
             if (crop) page.Elements.SetRectangle("/CropBox", new PdfRectangle(new XPoint(50, 100), new XPoint(500, 700)));
             if (rotation != 0) page.Elements.SetInteger("/Rotate", rotation);
         }
+        return Save(document);
+    }
+
+    /// <summary>Same layout as a TDS certificate, with made-up details. Rows are 20 points apart.</summary>
+    public static byte[] TdsCertificate(int rotation, bool withName = true)
+    {
+        using var document = new PdfDocument();
+        document.AddPage();
+        var page = document.AddPage();
+        page.Width = XUnit.FromPoint(595);
+        page.Height = XUnit.FromPoint(842);
+        PdfSigner.CheckCanSign(Page(0, false)); // makes the app's font available here too
+        using (var gfx = XGraphics.FromPdfPage(page))
+        {
+            var font = new XFont("Signature", 7.5);
+            for (var y = 400; y <= 460; y += 20) gfx.DrawLine(XPens.Black, 22, y, 573, y);
+            foreach (var x in new[] { 22, 282, 573 }) gfx.DrawLine(XPens.Black, x, 400, x, 460);
+            gfx.DrawString("Place", font, XBrushes.Black, 25, 412);
+            gfx.DrawString("Signature of person responsible for deduction of tax", font, XBrushes.Black, 285, 412);
+            gfx.DrawString("Date", font, XBrushes.Black, 25, 432);
+            gfx.DrawString("Designation:", font, XBrushes.Black, 25, 452);
+            if (withName) gfx.DrawString("Name: TEST SIGNER KUMAR", font, XBrushes.Black, 285, 452);
+        }
+        if (rotation != 0) page.Elements.SetInteger("/Rotate", rotation);
         return Save(document);
     }
 

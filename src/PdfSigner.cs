@@ -186,22 +186,32 @@ public static class PdfSigner
             gfx.DrawRectangle(new XPen(XColor.FromArgb(70, 90, 120), 0.75), 0.5, 0.5, width - 1, height - 1);
 
             var pad = Math.Min(5, Math.Min(width, height) * 0.08);
-            string[] text = ["Digitally signed by", name, signedAt.ToString("dd-MM-yyyy HH:mm:ss zzz")];
+            var date = signedAt.ToString("dd-MM-yyyy HH:mm:ss zzz");
+            // Use whichever layout gives the larger text: the second suits short, wide boxes such as table cells.
+            var stacked = Fit(gfx, ["Digitally signed by", name, date], width - 2 * pad, height - 2 * pad);
+            var wide = Fit(gfx, [$"Digitally signed by {name}", date], width - 2 * pad, height - 2 * pad);
+            var (font, lines) = wide.Font.Size > stacked.Font.Size ? wide : stacked;
+
+            var lineHeight = font.Size * LineSpacing;
+            var y = (height - lines.Count * lineHeight) / 2;
+            foreach (var line in lines)
+            {
+                gfx.DrawString(line, font, XBrushes.Black, new XRect(pad, y, width - 2 * pad, lineHeight), XStringFormats.CenterLeft);
+                y += lineHeight;
+            }
+        }
+
+        const double LineSpacing = 1.25;
+
+        static (XFont Font, List<string> Lines) Fit(XGraphics gfx, string[] text, double width, double height)
+        {
             for (var size = 12.0; ; size -= 0.5)
             {
                 var font = new XFont(EmbeddedFont.Family, size);
-                var lines = text.SelectMany(t => Wrap(gfx, font, t, width - 2 * pad)).ToList();
-                var lineHeight = size * 1.25;
-                var fits = lines.Count * lineHeight <= height - 2 * pad
-                           && lines.All(l => gfx.MeasureString(l, font).Width <= width - 2 * pad);
-                if (!fits && size > 2) continue;
-                var y = (height - lines.Count * lineHeight) / 2;
-                foreach (var line in lines)
-                {
-                    gfx.DrawString(line, font, XBrushes.Black, new XRect(pad, y, width - 2 * pad, lineHeight), XStringFormats.CenterLeft);
-                    y += lineHeight;
-                }
-                return;
+                var lines = text.SelectMany(t => Wrap(gfx, font, t, width)).ToList();
+                var fits = lines.Count * size * LineSpacing <= height
+                           && lines.All(l => gfx.MeasureString(l, font).Width <= width);
+                if (fits || size <= 2) return (font, lines);
             }
         }
 
