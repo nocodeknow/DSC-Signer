@@ -2,7 +2,7 @@
 
 Windows app that signs PDFs with a DSC on a USB token. First target: ePass2003.
 
-**Status:** version 0.3.1. Signing one PDF is confirmed with a real ePass2003 token on Windows. **Bulk signing is not yet confirmed with a real token.**
+**Status:** version 0.4.0. Signing one PDF is confirmed with a real ePass2003 token on Windows. **Bulk signing is not yet confirmed with a real token.**
 
 ## Download
 
@@ -12,11 +12,19 @@ It is not code-signed yet, so Windows SmartScreen or an antivirus may warn about
 
 ## Use
 
-1. Plug in the token. Its driver (ePass2003 software) must be installed.
+1. Plug in the token. Its driver (ePass2003 software) must be installed. The certificate appears in the app by itself.
 2. Run `DSC Signer.exe`. Nothing else needs installing.
-3. Open one or more PDFs and drag a box where the signature should go. In TDS certificates the box is placed for you (see below).
-4. Choose the certificate and press **Sign and save**.
-5. Enter the PIN in the token's own window. This app never sees the PIN.
+3. Open PDFs, or drop PDFs or a folder on the window.
+4. Drag on the page where the signature should go. In TDS certificates it is placed for you (see below). Drag the box to move it, or a corner to resize it; the box shows the real signature.
+5. Choose the certificate and press **Sign**. The app remembers it for next time.
+6. Enter the PIN in the token's own window. This app never sees the PIN.
+
+| Key | Action |
+| --- | --- |
+| Ctrl+O / Ctrl+S | Open / sign |
+| Page Up / Page Down | Previous / next page |
+| Ctrl++ / Ctrl+- | Zoom |
+| Delete | Remove the PDF from the list (the file stays) |
 
 The original PDF is never changed. The signed copy is checked before it is saved.
 
@@ -26,6 +34,7 @@ Adobe Reader may say "validity unknown" until the Indian CCA root certificate is
 
 Select many PDFs in **Open PDFs**, or drop them on the window. The list shows which are ready, which need a box, and which cannot be signed. **Sign PDFs** asks for a folder and signs all that are ready.
 
+- **Use this box for … other PDFs** copies the box to every PDF that has none, at the same place on the same page number.
 - The token is opened once per batch, so most drivers should ask for the PIN once. This depends on the driver.
 - The batch stops at the first token error, because repeated wrong PINs can lock a token.
 - Existing files are never replaced; a number is added to the name instead.

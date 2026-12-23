@@ -1,6 +1,33 @@
 <Application xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="DscSigner.App" RequestedThemeVariant="Light">
+  <Application.Resources>
+    <CornerRadius x:Key="ControlCornerRadius">6</CornerRadius>
+    <SolidColorBrush x:Key="Line" Color="#D9DFE7" />
+    <SolidColorBrush x:Key="Quiet" Color="#5B6675" />
+    <SolidColorBrush x:Key="Blue" Color="#0B62C4" />
+    <StreamGeometry x:Key="RefreshIcon">M17.65 6.35A8 8 0 1 0 19.73 14H17.65A6 6 0 1 1 12 6C13.66 6 15.14 6.69 16.22 7.78L13 11H20V4Z</StreamGeometry>
+    <StreamGeometry x:Key="PreviousIcon">M15.4 7.4 14 6 8 12 14 18 15.4 16.6 10.8 12Z</StreamGeometry>
+    <StreamGeometry x:Key="NextIcon">M8.6 16.6 13.2 12 8.6 7.4 10 6 16 12 10 18Z</StreamGeometry>
+    <StreamGeometry x:Key="MinusIcon">M5 11H19V13H5Z</StreamGeometry>
+    <StreamGeometry x:Key="PlusIcon">M11 5H13V11H19V13H13V19H11V13H5V11H11Z</StreamGeometry>
+    <StreamGeometry x:Key="FileIcon">M6 2H14L20 8V22H4V2ZM13 3.5V9H18.5ZM7 12V13.5H17V12ZM7 16V17.5H13V16Z</StreamGeometry>
+  </Application.Resources>
   <Application.Styles>
-    <FluentTheme />
+    <FluentTheme>
+      <FluentTheme.Palettes>
+        <ColorPaletteResources x:Key="Light" Accent="#0B62C4" />
+      </FluentTheme.Palettes>
+    </FluentTheme>
+    <Style Selector="Button"><Setter Property="MinHeight" Value="36" /><Setter Property="Padding" Value="14,0" /><Setter Property="VerticalContentAlignment" Value="Center" /></Style>
+    <Style Selector="Button.icon"><Setter Property="Width" Value="36" /><Setter Property="Padding" Value="0" /><Setter Property="Background" Value="Transparent" /><Setter Property="HorizontalContentAlignment" Value="Center" /></Style>
+    <Style Selector="Button:not(.accent):not(.icon) /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="White" /><Setter Property="BorderBrush" Value="#BFC9D6" /><Setter Property="BorderThickness" Value="1" /></Style>
+    <Style Selector="Button:not(.accent):not(.icon):pointerover /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="#EDF3FA" /></Style>
+    <Style Selector="Button.icon:disabled /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="Transparent" /></Style>
+    <Style Selector="Button.icon PathIcon"><Setter Property="Width" Value="15" /><Setter Property="Height" Value="15" /></Style>
+    <Style Selector="Button.accent"><Setter Property="FontWeight" Value="SemiBold" /></Style>
+    <Style Selector="ListBoxItem"><Setter Property="Padding" Value="14,9" /></Style>
+    <Style Selector="ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="#E3EEFB" /></Style>
+    <Style Selector="ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="#D8E7F9" /></Style>
+    <Style Selector="Rectangle.handle"><Setter Property="Width" Value="9" /><Setter Property="Height" Value="9" /><Setter Property="Fill" Value="White" /><Setter Property="Stroke" Value="{StaticResource Blue}" /><Setter Property="StrokeThickness" Value="1.5" /><Setter Property="Margin" Value="-5" /></Style>
   </Application.Styles>
 </Application>

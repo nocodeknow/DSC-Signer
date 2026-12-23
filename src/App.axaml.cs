@@ -12,7 +12,7 @@ public class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            var window = new MainWindow(Certificates.FromWindowsStore);
+            var window = new MainWindow();
             desktop.MainWindow = window;
             // Lets "Open with" and dropping PDFs on the app icon work.
             if (desktop.Args is { Length: > 0 } paths) window.Opened += async (_, _) => await window.OpenAsync(paths);

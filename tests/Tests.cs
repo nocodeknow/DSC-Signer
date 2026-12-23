@@ -123,9 +123,10 @@ if (group == "bulk")
         var session = HeadlessUnitTestSession.StartNew(typeof(TestApp)); // not disposed, see below
         await session.Dispatch(async () =>
         {
-            var window = new MainWindow(() => [signing]);
+            var window = new MainWindow(() => [signing], new Settings(Path.Combine(output, Guid.NewGuid().ToString("N"), "c.txt")));
             window.Show();
             await window.OpenAsync(paths);
+            for (var i = 0; i < 40 && !window.FindControl<Image>("BoxPreview")!.IsVisible; i++) await Task.Delay(50);
             window.CaptureRenderedFrame()!.Save(Path.Combine(output, "bulk-open.png"));
             await window.SignAllAsync(folder);
             Expect(window.FindControl<TextBlock>("Status")!.Text == $"Signed {paths.Count} of {paths.Count} PDFs.", window.FindControl<TextBlock>("Status")!.Text!);
@@ -146,7 +147,7 @@ if (group == "window")
         var session = HeadlessUnitTestSession.StartNew(typeof(TestApp));
         await session.Dispatch(async () =>
         {
-            var window = new MainWindow(() => [signing]);
+            var window = new MainWindow(() => [signing], new Settings(Path.Combine(output, Guid.NewGuid().ToString("N"), "c.txt")));
             window.Show();
             window.CaptureRenderedFrame()!.Save(Path.Combine(output, "ui-1-empty.png"));
             await window.OpenAsync([source]);
@@ -215,7 +216,7 @@ if (group == "window")
             window.Close();
 
             // A token that fails must stop the batch, so a wrong PIN is not tried again and again.
-            var broken = new MainWindow(() => [X509CertificateLoader.LoadCertificate(signing.RawData)] /* no private key */);
+            var broken = new MainWindow(() => [X509CertificateLoader.LoadCertificate(signing.RawData)], new Settings(Path.Combine(output, Guid.NewGuid().ToString("N"), "c.txt")));
             broken.Show();
             File.Copy(tds, tds2, true);
             var before = Directory.GetFiles(bulk).Length;
@@ -227,8 +228,68 @@ if (group == "window")
             Expect(notes[0].StartsWith("The token") && notes[1].StartsWith("Ready"), "second file was tried: " + notes[1]);
             broken.Close();
 
+            // Move the box, then drag a corner.
+            var edit = new MainWindow(() => [signing], new Settings(Path.Combine(output, "none", "c.txt")));
+            edit.Show();
+            await edit.OpenAsync([source]);
+            var canvas = edit.FindControl<Canvas>("Overlay")!;
+            var view = edit.FindControl<Panel>("BoxView")!;
+            void Pull(double x1, double y1, double x2, double y2)
+            {
+                Point At(double x, double y) => canvas.TranslatePoint(new Point(x, y), edit)!.Value;
+                edit.MouseDown(At(x1, y1), MouseButton.Left);
+                edit.MouseMove(At(x2, y2));
+                edit.MouseUp(At(x2, y2), MouseButton.Left);
+            }
+            void ExpectBox(double x, double y, double w, double h)
+            {
+                var is_ = (Canvas.GetLeft(view), Canvas.GetTop(view), view.Width, view.Height);
+                Expect(Math.Abs(is_.Item1 - x) < 1 && Math.Abs(is_.Item2 - y) < 1 && Math.Abs(is_.Width - w) < 1 && Math.Abs(is_.Height - h) < 1, $"box is {is_}, expected {(x, y, w, h)}");
+            }
+            Pull(100, 100, 300, 160); ExpectBox(100, 100, 200, 60);
+            Pull(200, 130, 250, 180); ExpectBox(150, 150, 200, 60);
+            Pull(350, 210, 450, 260); ExpectBox(150, 150, 300, 110);
+            Pull(150, 150, 120, 130); ExpectBox(120, 130, 330, 130);
+            Pull(200, 200, -900, 200); ExpectBox(0, 130, 330, 130); // stays on the page
+            for (var i = 0; i < 40 && !edit.FindControl<Image>("BoxPreview")!.IsVisible; i++) await Task.Delay(50);
+            Expect(edit.FindControl<Image>("BoxPreview")!.IsVisible, "no signature preview");
+            await edit.ZoomAsync(1); ExpectBox(0, 162.5, 412.5, 162.5);
+            await edit.ZoomAsync(-1);
+            edit.CaptureRenderedFrame()!.Save(Path.Combine(output, "ui-8-edited.png"));
+
+            // A folder, using one box for all, and removing a file from the list.
+            var many = Directory.CreateDirectory(Path.Combine(output, "folder " + Guid.NewGuid().ToString("N"))).FullName;
+            foreach (var name in new[] { "a.pdf", "b.PDF", "c.pdf" }) File.WriteAllBytes(Path.Combine(many, name), Samples.Page(0, false));
+            File.WriteAllText(Path.Combine(many, "notes.txt"), "not a PDF");
+            await edit.OpenAsync([many]);
+            Expect(edit.FindControl<ListBox>("FileList")!.ItemCount == 3, "wrong number of files from the folder");
+            Pull(100, 100, 300, 160);
+            Expect(edit.FindControl<Button>("CopyBoxButton")!.Content as string == "Use this box for 2 other PDFs", "copy button missing");
+            edit.CopyBoxToOthers();
+            Expect(edit.FindControl<Button>("SignButton")!.Content as string == "Sign 3 PDFs…", "box was not copied");
+            await edit.RemoveCurrentAsync();
+            Expect(edit.FindControl<Button>("SignButton")!.Content as string == "Sign 2 PDFs…" && File.Exists(Path.Combine(many, "a.pdf")), "remove went wrong");
+            edit.Close();
+
+            // A token plugged in later shows up by itself, and the last used certificate is remembered.
+            var settings = new Settings(Path.Combine(output, Guid.NewGuid().ToString("N"), "c.txt"));
+            IReadOnlyList<X509Certificate2> plugged = [];
+            var token = new MainWindow(() => plugged, settings);
+            token.Show();
+            var list = token.FindControl<ComboBox>("CertificateList")!;
+            Expect(list.ItemCount == 0, "certificates without a token");
+            plugged = [signing, chain.LongName];
+            await token.CheckTokenAsync();
+            Expect(list.ItemCount == 2 && list.SelectedItem is null, "token not noticed, or a certificate was guessed");
+            list.SelectedIndex = 1;
+            token.Close();
+            var again = new MainWindow(() => plugged, settings);
+            again.Show();
+            Expect(again.FindControl<ComboBox>("CertificateList")!.SelectedIndex == 1, "last certificate not remembered");
+            again.Close();
+
             // Two certificates: the app must ask, not guess.
-            var choose = new MainWindow(() => [signing, chain.LongName]);
+            var choose = new MainWindow(() => [signing, chain.LongName], new Settings(Path.Combine(output, Guid.NewGuid().ToString("N"), "c.txt")));
             choose.Show();
             await choose.OpenAsync([tds]);
             Expect(choose.FindControl<TextBlock>("Status")!.Text!.StartsWith("Choose your certificate"), "no hint to choose a certificate");

@@ -53,6 +53,19 @@ public static class PdfSigner
         return signed;
     }
 
+    /// <summary>A one-page PDF showing exactly how the signature will look. Sizes are in points.</summary>
+    public static byte[] Preview(string name, double width, double height)
+    {
+        using var document = new PdfDocument();
+        var page = document.AddPage();
+        (page.Width, page.Height) = (XUnit.FromPoint(width), XUnit.FromPoint(height));
+        using (var gfx = XGraphics.FromPdfPage(page))
+            new Appearance(name, DateTimeOffset.Now, 0).DrawAppearance(gfx, new XRect(0, 0, width, height));
+        using var output = new MemoryStream();
+        document.Save(output, false);
+        return output.ToArray();
+    }
+
     /// <summary>Checks that the signature in a PDF we just produced really matches its content.</summary>
     public static void VerifySignature(byte[] pdf)
     {
