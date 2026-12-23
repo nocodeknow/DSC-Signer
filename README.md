@@ -4,10 +4,14 @@ Windows app that signs a PDF with a DSC on a USB token. First target: ePass2003.
 
 **Status:** version 0.1.0, built and tested on Linux with throwaway certificates. **Not yet tested on Windows or with a real token.**
 
+## Download
+
+Get `DSC-Signer.exe` from the [Releases page](https://github.com/nocodeknow/DSC-Signer/releases). GitHub Actions builds it from this code. It is not code-signed, so Windows may show a SmartScreen warning.
+
 ## Use
 
 1. Plug in the token. Its driver (ePass2003 software) must be installed.
-2. Run `DSC Signer.exe`. Nothing else needs installing.
+2. Run `DSC-Signer.exe`. Nothing else needs installing.
 3. Open a PDF, drag a box where the signature should go, choose the certificate, press **Sign and save**.
 4. Enter the PIN in the token's own window. This app never sees the PIN.
 
@@ -49,3 +53,7 @@ tests/bin/Debug/net10.0/Tests real    /tmp/dsc-test "<folder of PDFs>"
 ```
 
 The tests need `pdfsig` (package `poppler-utils`).
+
+## Release
+
+Update `<Version>` in `src/DscSigner.csproj`, commit, then push a matching tag such as `v0.1.1`. GitHub tests, builds and publishes it.
