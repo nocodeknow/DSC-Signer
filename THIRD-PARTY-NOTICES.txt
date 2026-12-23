@@ -5,6 +5,7 @@ Avalonia            MIT             https://github.com/AvaloniaUI/Avalonia
 PDFsharp 6.2.4      MIT             https://github.com/empira/PDFsharp
 PDFtoImage          MIT             https://github.com/sungaila/PDFtoImage
 PDFium              BSD-3-Clause / Apache-2.0   https://pdfium.googlesource.com/pdfium
+SharpCompress       MIT             https://github.com/adamhathcock/sharpcompress
 SkiaSharp           MIT             https://github.com/mono/SkiaSharp
 Skia                BSD-3-Clause    https://skia.org
 HarfBuzz            MIT             https://github.com/harfbuzz/harfbuzz

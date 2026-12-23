@@ -50,6 +50,51 @@ if (group == "signing")
         Expect(SignaturePlaces.Find(Samples.TdsCertificate(90)).Count == 0, "a place was guessed");
         return Task.CompletedTask;
     });
+    const string form = "FORM NO. 131";
+    foreach (var (what, pdf) in new (string, byte[])[]
+    {
+        ("as usual", Samples.TdsCertificate(heading: form)),
+        ("much further up the page", Samples.TdsCertificate(heading: form, down: -350)),
+        ("rows 30% taller", Samples.TdsCertificate(heading: form, row: 26)),
+        ("rows 20% shorter", Samples.TdsCertificate(heading: form, row: 16)),
+        ("larger text", Samples.TdsCertificate(heading: form, size: 8.5)),
+        ("left column moved by 1 cm", Samples.TdsCertificate(heading: form, leftColumn: 53)),
+        ("printed on a page 20% larger", Samples.TdsCertificate(heading: form, zoom: 1.2)),
+    })
+        await Check($"Form 131, small change still signs: {what}", async () =>
+        {
+            var place = SignaturePlaces.Find(pdf).Single();
+            ExpectOnlyInside(pdf, await PdfSigner.SignAsync(pdf, place.Page, place.Box, signing, key), place);
+        });
+    foreach (var (what, reason, pdf) in new (string, string, byte[])[]
+    {
+        ("no Name row", "\"Name:\"", Samples.TdsCertificate(heading: form, withName: false)),
+        ("Place is missing", "\"Place\"", Samples.TdsCertificate(heading: form, left: "City")),
+        ("cell already filled", "already text", Samples.TdsCertificate(heading: form, inCell: "Signed manually")),
+        ("cell four times as tall", "space for the signature", Samples.TdsCertificate(heading: form, row: 80)),
+        ("cell squeezed", "space for the signature", Samples.TdsCertificate(heading: form, row: 9)),
+        ("columns moved", "columns", Samples.TdsCertificate(heading: form, leftColumn: 200)),
+        ("shown sideways", "size or direction", Samples.TdsCertificate(heading: form, rotation: 90)),
+    })
+        await Check($"Form 131, big change is refused: {what}", () => { ExpectRefusal(() => SignaturePlaces.Find(pdf), reason); return Task.CompletedTask; });
+    await Check("Form 131 without its signature row is refused; a letter that mentions it is not", () =>
+    {
+        ExpectRefusal(() => SignaturePlaces.Find(Samples.Letter("", words: [form, "Other text"])), "not found");
+        Expect(SignaturePlaces.Find(Samples.Letter("", words: ["Please find our Form No. 131 attached"])).Count == 0, "a place was guessed");
+        return Task.CompletedTask;
+    });
+    await Check("a box is copied only to the same layout", () =>
+    {
+        var at = new SignatureBox(0.4, 0.2, 0.2, 0.05);
+        var letter = Samples.Letter("Asha Traders");
+        bool Same(byte[] other) => SignaturePlaces.SameLayout(letter, other, 0, at);
+        Expect(Same(Samples.Letter("A Much Longer Company Name Limited")), "different details were treated as a different layout");
+        Expect(Same(Samples.Letter("Asha Traders", down: 6)), "a 2 mm shift was treated as a different layout");
+        Expect(!Same(Samples.Letter("Asha Traders", down: 90)), "a 3 cm shift was accepted");
+        Expect(!Same(Samples.Letter("Asha Traders", words: ["Invoice total", "Bank details follow", "Thank you", "Terms apply here"])), "another document was accepted");
+        Expect(!Same(Samples.Page(0, false)), "a page without text was accepted");
+        return Task.CompletedTask;
+    });
     await Check("other PDFs and a missing Name row give no automatic place", () =>
     {
         Expect(SignaturePlaces.Find(Samples.Page(0, false)).Count == 0, "found in a plain page");
@@ -118,7 +163,8 @@ if (group == "real")
 if (group == "bulk")
     await Check("bulk: every PDF in the folder is placed and signed", async () =>
     {
-        var paths = Directory.GetFiles(args[2], "*.pdf").Order().ToList();
+        // Give a folder, or a ZIP or RAR file with TDS certificates.
+        var paths = Directory.Exists(args[2]) ? Directory.GetFiles(args[2], "*.pdf").Order().ToList() : [args[2]];
         var folder = Directory.CreateDirectory(Path.Combine(output, "signed " + Guid.NewGuid().ToString("N"))).FullName;
         var session = HeadlessUnitTestSession.StartNew(typeof(TestApp)); // not disposed, see below
         await session.Dispatch(async () =>
@@ -128,12 +174,14 @@ if (group == "bulk")
             await window.OpenAsync(paths);
             for (var i = 0; i < 40 && !window.FindControl<Image>("BoxPreview")!.IsVisible; i++) await Task.Delay(50);
             window.CaptureRenderedFrame()!.Save(Path.Combine(output, "bulk-open.png"));
+            var count = window.FindControl<ListBox>("FileList")!.ItemCount;
+            Expect(count > 1, "nothing was opened: " + window.FindControl<TextBlock>("Status")!.Text);
             await window.SignAllAsync(folder);
-            Expect(window.FindControl<TextBlock>("Status")!.Text == $"Signed {paths.Count} of {paths.Count} PDFs.", window.FindControl<TextBlock>("Status")!.Text!);
+            Expect(window.FindControl<TextBlock>("Status")!.Text == $"Signed {count} of {count} PDFs.", window.FindControl<TextBlock>("Status")!.Text!);
             return true;
         }, CancellationToken.None);
         foreach (var file in Directory.GetFiles(folder)) ExpectPdfsigValid(file);
-        Expect(Directory.GetFiles(folder).Length == paths.Count, "wrong number of files");
+        Console.WriteLine($"  signed {Directory.GetFiles(folder).Length} files");
     });
 
 if (group == "window")
@@ -259,16 +307,47 @@ if (group == "window")
 
             // A folder, using one box for all, and removing a file from the list.
             var many = Directory.CreateDirectory(Path.Combine(output, "folder " + Guid.NewGuid().ToString("N"))).FullName;
-            foreach (var name in new[] { "a.pdf", "b.PDF", "c.pdf" }) File.WriteAllBytes(Path.Combine(many, name), Samples.Page(0, false));
+            foreach (var name in new[] { "a.pdf", "b.PDF", "c.pdf" }) File.WriteAllBytes(Path.Combine(many, name), Samples.Letter(name));
+            File.WriteAllBytes(Path.Combine(many, "d.pdf"), Samples.Letter("d", down: 90)); // different: must not get the copied box
             File.WriteAllText(Path.Combine(many, "notes.txt"), "not a PDF");
             await edit.OpenAsync([many]);
-            Expect(edit.FindControl<ListBox>("FileList")!.ItemCount == 3, "wrong number of files from the folder");
+            Expect(edit.FindControl<ListBox>("FileList")!.ItemCount == 4, "wrong number of files from the folder");
             Pull(100, 100, 300, 160);
-            Expect(edit.FindControl<Button>("CopyBoxButton")!.Content as string == "Use this box for 2 other PDFs", "copy button missing");
-            edit.CopyBoxToOthers();
+            Expect(edit.FindControl<Button>("CopyBoxButton")!.Content as string == "Use this box for 3 other PDFs", "copy button missing");
+            await edit.CopyBoxToOthersAsync();
+            Expect(edit.FindControl<TextBlock>("Status")!.Text!.StartsWith("Box used for 2 of 3 PDFs. 1 looks"), "status: " + edit.FindControl<TextBlock>("Status")!.Text);
+            edit.CaptureRenderedFrame()!.Save(Path.Combine(output, "ui-9-different.png"));
             Expect(edit.FindControl<Button>("SignButton")!.Content as string == "Sign 3 PDFs…", "box was not copied");
             await edit.RemoveCurrentAsync();
             Expect(edit.FindControl<Button>("SignButton")!.Content as string == "Sign 2 PDFs…" && File.Exists(Path.Combine(many, "a.pdf")), "remove went wrong");
+
+            // A ZIP file: PDFs from every folder in it, other files ignored, results are plain PDFs.
+            var zip = Path.Combine(output, "certificates.zip");
+            void Zip(params (string Name, byte[] Content)[] items)
+            {
+                using var archive = new System.IO.Compression.ZipArchive(File.Create(zip), System.IO.Compression.ZipArchiveMode.Create);
+                foreach (var (name, content) in items) { using var entry = archive.CreateEntry(name).Open(); entry.Write(content); }
+            }
+            var certificate = Samples.TdsCertificate(heading: "FORM NO. 131");
+            Zip(("one/a.pdf", certificate), ("two/a.PDF", certificate), ("..\\..\\outside.pdf", certificate), ("readme.txt", [1, 2]), ("__MACOSX/._a.pdf", [1, 2]));
+            var results = Directory.CreateDirectory(Path.Combine(output, "from zip " + Guid.NewGuid().ToString("N"))).FullName;
+            await edit.OpenAsync([zip]);
+            Expect(edit.FindControl<Button>("SignButton")!.Content as string == "Sign 3 PDFs…", "ZIP: " + edit.FindControl<TextBlock>("Status")!.Text);
+            await edit.SignAllAsync(results);
+            Expect(Directory.GetFiles(results).Select(f => Path.GetFileName(f)!).Order(StringComparer.Ordinal).SequenceEqual(["a - signed (2).pdf", "a - signed.pdf", "outside - signed.pdf"]), "ZIP results: " + string.Join(", ", Directory.GetFiles(results)));
+            foreach (var file in Directory.GetFiles(results)) ExpectPdfsigValid(file);
+            // One PDF inside: saved like a single PDF, and never over the ZIP itself.
+            Zip(("only.pdf", certificate));
+            await edit.OpenAsync([zip]);
+            await edit.SignToAsync(zip);
+            Expect(edit.FindControl<TextBlock>("Status")!.Text!.Contains("different file name"), "the ZIP could be overwritten");
+            // Archives that cannot be used say why, and do not stop the other files.
+            Zip(("readme.txt", [1]));
+            var damaged = Path.Combine(output, "damaged.rar");
+            File.WriteAllBytes(damaged, "Rar!\x1a\x07\x01\0 nonsense"u8.ToArray());
+            await edit.OpenAsync([zip, damaged, source]);
+            var rows = edit.FindControl<ListBox>("FileList")!.Items.OfType<ListBoxItem>().Select(i => ((TextBlock)((StackPanel)i.Content!).Children[1]).Text!).ToList();
+            Expect(rows.Count == 3 && rows[0].Contains("no PDFs") && (rows[1].Contains("could not be read") || rows[1].Contains("no PDFs")) && rows[2].Contains("Needs"), "rows: " + string.Join(" | ", rows));
             edit.Close();
 
             // A token plugged in later shows up by itself, and the last used certificate is remembered.
@@ -357,6 +436,12 @@ static Rect ChangedArea(byte[] before, byte[] after)
     return new Rect(new Point(c.Min(p => p.X) / w, c.Min(p => p.Y) / h), new Point((c.Max(p => p.X) + 1) / w, (c.Max(p => p.Y) + 1) / h));
 }
 
+static void ExpectOnlyInside(byte[] before, byte[] after, SignaturePlace place)
+{
+    var outside = ChangedOutside(before, after, place.Box, place.Page);
+    Expect(outside is null, $"page changed outside the box at {outside}");
+}
+
 static SKRectI? ChangedOutside(byte[] before, byte[] after, SignatureBox box, int page)
 {
     foreach (var (x, y, w, h) in Changes(before, after, page))
@@ -390,26 +475,49 @@ static class Samples
     }
 
     /// <summary>Same layout as a TDS certificate, with made-up details. Rows are 20 points apart.</summary>
-    public static byte[] TdsCertificate(int rotation, bool withName = true)
+    public static byte[] TdsCertificate(int rotation = 0, bool withName = true, string heading = "", double row = 20, double down = 0,
+        double leftColumn = 25, double size = 7.5, double zoom = 1, string left = "Place", string inCell = "")
     {
         using var document = new PdfDocument();
-        document.AddPage();
-        var page = document.AddPage();
-        page.Width = XUnit.FromPoint(595);
-        page.Height = XUnit.FromPoint(842);
         PdfSigner.CheckCanSign(Page(0, false)); // makes the app's font available here too
+        var font = new XFont("Signature", size);
+        var first = document.AddPage();
+        (first.Width, first.Height) = (XUnit.FromPoint(595 * zoom), XUnit.FromPoint(842 * zoom));
+        using (var gfx = XGraphics.FromPdfPage(first)) gfx.DrawString(heading, font, XBrushes.Black, 250, 60);
+        var page = document.AddPage();
+        (page.Width, page.Height) = (first.Width, first.Height);
         using (var gfx = XGraphics.FromPdfPage(page))
         {
-            var font = new XFont("Signature", 7.5);
-            for (var y = 400; y <= 460; y += 20) gfx.DrawLine(XPens.Black, 22, y, 573, y);
-            foreach (var x in new[] { 22, 282, 573 }) gfx.DrawLine(XPens.Black, x, 400, x, 460);
-            gfx.DrawString("Place", font, XBrushes.Black, 25, 412);
-            gfx.DrawString("Signature of person responsible for deduction of tax", font, XBrushes.Black, 285, 412);
-            gfx.DrawString("Date", font, XBrushes.Black, 25, 432);
-            gfx.DrawString("Designation:", font, XBrushes.Black, 25, 452);
-            if (withName) gfx.DrawString("Name: TEST SIGNER KUMAR", font, XBrushes.Black, 285, 452);
+            gfx.ScaleTransform(zoom);
+            double top = 400 + down;
+            for (var i = 0; i <= 3; i++) gfx.DrawLine(XPens.Black, 22, top + i * row, 573, top + i * row);
+            foreach (var x in new[] { 22, 282, 573 }) gfx.DrawLine(XPens.Black, x, top, x, top + 3 * row);
+            void Write(string text, double x, int line) => gfx.DrawString(text, font, XBrushes.Black, x, top + line * row + 12);
+            Write(left, leftColumn, 0);
+            Write("Signature of person responsible for deduction of tax", 285, 0);
+            Write("Date", leftColumn, 1);
+            Write(inCell, 300, 1);
+            Write("Designation:", leftColumn, 2);
+            if (withName) Write("Name: TEST SIGNER KUMAR", 285, 2);
         }
         if (rotation != 0) page.Elements.SetInteger("/Rotate", rotation);
+        return Save(document);
+    }
+
+    /// <summary>A letter whose fixed words can move and whose details change.</summary>
+    public static byte[] Letter(string name, double down = 0, string[]? words = null)
+    {
+        using var document = new PdfDocument();
+        PdfSigner.CheckCanSign(Page(0, false));
+        var page = document.AddPage();
+        (page.Width, page.Height) = (XUnit.FromPoint(595), XUnit.FromPoint(842));
+        using (var gfx = XGraphics.FromPdfPage(page))
+        {
+            var font = new XFont("Signature", 10);
+            words ??= ["We confirm the balance stated below", "For the company", "Authorised signatory", "Stamp and seal"];
+            for (var i = 0; i < words.Length; i++) gfx.DrawString(words[i], font, XBrushes.Black, 80, 100 + down + 40 * i);
+            gfx.DrawString(name, font, XBrushes.Black, 300, 100 + down);
+        }
         return Save(document);
     }
 

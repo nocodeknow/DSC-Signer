@@ -1,5 +1,3 @@
-using System.Runtime.InteropServices;
-
 namespace DscSigner;
 
 /// <summary>Where a known type of PDF expects its signature.</summary>
@@ -7,104 +5,106 @@ public readonly record struct SignaturePlace(int Page, SignatureBox Box);
 
 /// <summary>
 /// Finds the empty signature cell in TDS certificates by its wording, because its page and height differ in every file:
-///   Signature of person responsible for deduction of tax
-///   (empty cell)
-///   Name: ...
+///   Place         | Signature of person responsible for deduction of tax
+///   Date          | (empty cell)
+///   Designation:  | Name: ...
 /// </summary>
 public static class SignaturePlaces
 {
+    const string Form131 = "FORM NO. 131";
     const string Label = "Signature of person responsible for deduction of tax";
-    const string NextRow = "Name:";
+
+    // The table in Form 131 as TRACES makes it, in points. Everything is compared relative to the label's
+    // width, so a scaled page still fits. The limits are wide on purpose: small changes must not stop signing.
+    const double LabelWidth = 177, LeftColumn = 260, RowHeight = 20;
 
     /// <summary>All signature places, in page order. Empty when this is some other type of PDF.</summary>
-    /// <remarks>PDFium is not thread safe: do not call this while a page is being rendered.</remarks>
+    /// <exception cref="SigningException">It is a Form 131, but its signature table is not the one we know.</exception>
     public static IReadOnlyList<SignaturePlace> Find(byte[] pdf)
     {
+        using var text = new PdfText(pdf);
         var places = new List<SignaturePlace>();
-        FPDF_InitLibrary(); // does nothing if it is already running
-        var memory = GCHandle.Alloc(pdf, GCHandleType.Pinned);
-        var document = FPDF_LoadMemDocument(memory.AddrOfPinnedObject(), pdf.Length, null);
-        try
-        {
-            if (document == 0) return places;
-            for (var i = 0; i < FPDF_GetPageCount(document); i++)
+        string? problem = null;
+        // Only as a heading at the top of page 1: a letter may mention the form too.
+        var isForm131 = text.PageCount > 0 && text.OnPage(0, p => p.Find(Form131, matchCase: true).Any(h => h.Y < 0.4));
+        for (var i = 0; i < text.PageCount; i++)
+            text.OnPage(i, page =>
             {
-                var page = FPDF_LoadPage(document, i);
-                if (page == 0) continue;
-                var text = FPDFText_LoadPage(page);
-                if (text != 0)
-                {
-                    var names = Matches(page, text, NextRow);
-                    foreach (var label in Matches(page, text, Label))
-                        if (CellBelow(label, names) is { } box) places.Add(new SignaturePlace(i, box));
-                    FPDFText_ClosePage(text);
-                }
-                FPDF_ClosePage(page);
-            }
-            return places;
-        }
-        finally
-        {
-            if (document != 0) FPDF_CloseDocument(document);
-            memory.Free();
-        }
+                foreach (var label in page.Find(Label))
+                    if (Cell(page, label, out var box) is { } different) problem ??= $"On page {i + 1}, {different}.";
+                    else places.Add(new SignaturePlace(i, box));
+                return true;
+            });
+
+        if (isForm131 && (problem is not null || places.Count == 0))
+            throw new SigningException("This is a Form 131, but it differs too much from the usual layout, so it was not signed. "
+                + (problem ?? "Its signature row was not found."));
+        return places;
     }
 
-    static SignatureBox? CellBelow(SignatureBox label, List<SignatureBox> names)
+    /// <summary>Gives the empty cell, or says what is different from the known table.</summary>
+    static string? Cell(PdfText.Page page, SignatureBox label, out SignatureBox box)
     {
-        // "Name:" must start in the same column, two rows down. Otherwise the layout is not the one we know.
-        var name = names.Where(n => Math.Abs(n.X - label.X) < 0.02 && n.Y > label.Y + 2 * label.Height && n.Y < label.Y + 10 * label.Height)
-            .OrderBy(n => n.Y).Cast<SignatureBox?>().FirstOrDefault();
-        if (name is not { } next) return null;
+        box = default;
+        double pageWidth = page.Width, pageHeight = page.Height;
+        double labelX = label.X * pageWidth, labelY = Middle(label), scale = label.Width * pageWidth / LabelWidth;
+        double Middle(SignatureBox b) => (b.Y + b.Height / 2) * pageHeight;
+        if (scale is < 0.6 or > 1.6 || label.Height > label.Width) return "the signature row has an unusual size or direction";
 
-        var row = (Middle(next) - Middle(label)) / 2;
+        // "Name:" starts in the same column, two rows down.
+        var row = page.Find("Name:").Where(n => Math.Abs(n.X * pageWidth - labelX) < 12 * scale)
+            .Select(n => (Middle(n) - labelY) / 2).Where(r => r > 0).DefaultIfEmpty(0).Min();
+        if (row == 0) return "\"Name:\" was not found below the signature row";
+        if (row < 0.6 * RowHeight * scale || row > 2.5 * RowHeight * scale) return "the space for the signature is much smaller or larger than usual";
+
+        var column = new List<double>();
+        foreach (var (word, rows) in new[] { ("Place", 0), ("Date", 1), ("Designation", 2) })
+        {
+            var match = page.Find(word).Where(m => Math.Abs(Middle(m) - labelY - rows * row) < 0.5 * row && m.X * pageWidth < labelX)
+                .OrderBy(m => m.X).Cast<SignatureBox?>().FirstOrDefault();
+            if (match is not { } found) return $"\"{word}\" is not beside the signature where it should be";
+            column.Add(labelX - found.X * pageWidth);
+        }
+        if (column.Max() - column.Min() > 25 * scale || column.Any(c => c < 0.5 * LeftColumn * scale || c > 1.4 * LeftColumn * scale))
+            return "the columns of the signature table are in different places";
+
         const double margin = 0.06; // share of the row kept free, so the table lines stay visible
-        return new SignatureBox(label.X, Middle(label) + row * (0.5 + margin), Math.Min(label.Width * 1.45, 0.98 - label.X), row * (1 - 2 * margin));
+        box = new SignatureBox(label.X, (labelY + row * (0.5 + margin)) / pageHeight,
+            Math.Min(label.Width * 1.45, 0.98 - label.X), row * (1 - 2 * margin) / pageHeight);
 
-        static double Middle(SignatureBox b) => b.Y + b.Height / 2;
+        var cell = box;
+        return page.Words().Any(w => Inside(w.Area, cell)) ? "there is already text where the signature goes" : null;
     }
 
-    /// <summary>Areas of every match, as fractions of the page as displayed.</summary>
-    static List<SignatureBox> Matches(nint page, nint text, string words)
+    static bool Inside(SignatureBox word, SignatureBox area)
     {
-        const int scale = 100_000;
-        var found = new List<SignatureBox>();
-        var search = FPDFText_FindStart(text, words + "\0", 0, 0);
-        while (search != 0 && FPDFText_FindNext(search) != 0)
-        {
-            double left = 1, top = 1, right = 0, bottom = 0;
-            var start = FPDFText_GetSchResultIndex(search);
-            for (var i = start; i < start + FPDFText_GetSchCount(search); i++)
-            {
-                if (FPDFText_GetCharBox(text, i, out var x1, out var x2, out var y1, out var y2) == 0 || x2 <= x1 || y2 <= y1) continue;
-                foreach (var (x, y) in new[] { (x1, y1), (x2, y2) })
-                {
-                    // This also takes care of rotated and cropped pages.
-                    FPDF_PageToDevice(page, 0, 0, scale, scale, 0, x, y, out var dx, out var dy);
-                    (left, right) = (Math.Min(left, dx / (double)scale), Math.Max(right, dx / (double)scale));
-                    (top, bottom) = (Math.Min(top, dy / (double)scale), Math.Max(bottom, dy / (double)scale));
-                }
-            }
-            if (right > left && bottom > top) found.Add(new SignatureBox(left, top, right - left, bottom - top));
-        }
-        if (search != 0) FPDFText_FindClose(search);
-        return found;
+        double x = word.X + word.Width / 2, y = word.Y + word.Height / 2;
+        return x > area.X && x < area.X + area.Width && y > area.Y && y < area.Y + area.Height;
     }
 
-    [DllImport("pdfium")] static extern void FPDF_InitLibrary();
-    [DllImport("pdfium")] static extern nint FPDF_LoadMemDocument(nint data, int size, string? password);
-    [DllImport("pdfium")] static extern void FPDF_CloseDocument(nint document);
-    [DllImport("pdfium")] static extern int FPDF_GetPageCount(nint document);
-    [DllImport("pdfium")] static extern nint FPDF_LoadPage(nint document, int index);
-    [DllImport("pdfium")] static extern void FPDF_ClosePage(nint page);
-    [DllImport("pdfium")] static extern int FPDF_PageToDevice(nint page, int startX, int startY, int sizeX, int sizeY, int rotate, double x, double y, out int deviceX, out int deviceY);
-    [DllImport("pdfium")] static extern nint FPDFText_LoadPage(nint page);
-    [DllImport("pdfium")] static extern void FPDFText_ClosePage(nint text);
-    [DllImport("pdfium")] static extern nint FPDFText_FindStart(nint text, byte[] words, uint flags, int start);
-    static nint FPDFText_FindStart(nint text, string words, uint flags, int start) => FPDFText_FindStart(text, System.Text.Encoding.Unicode.GetBytes(words), flags, start);
-    [DllImport("pdfium")] static extern int FPDFText_FindNext(nint search);
-    [DllImport("pdfium")] static extern int FPDFText_GetSchResultIndex(nint search);
-    [DllImport("pdfium")] static extern int FPDFText_GetSchCount(nint search);
-    [DllImport("pdfium")] static extern void FPDFText_FindClose(nint search);
-    [DllImport("pdfium")] static extern int FPDFText_GetCharBox(nint text, int index, out double left, out double right, out double bottom, out double top);
+    /// <summary>
+    /// Whether a box drawn on one PDF fits another: same page size, and around the box mostly the same words at the
+    /// same places. Names, dates and amounts may differ. PDFs without text, such as scans, cannot be compared.
+    /// </summary>
+    public static bool SameLayout(byte[] first, byte[] second, int page, SignatureBox box)
+    {
+        var a = Read(first);
+        var b = Read(second);
+        if (Math.Abs(a.Width - b.Width) > 0.03 * a.Width || Math.Abs(a.Height - b.Height) > 0.03 * a.Height) return false;
+
+        // The surroundings matter most. With too little text there, look at the whole page.
+        var near = a.Words.Where(w => Math.Abs(w.Area.Y - box.Y) < 0.2).ToList();
+        if (near.Count < 5) near = a.Words;
+        if (near.Count < 5) return false;
+        var places = b.Words.ToLookup(w => w.Text);
+        var same = near.Count(w => places[w.Text].Any(o => Math.Abs(o.Area.X - w.Area.X) < 0.02 && Math.Abs(o.Area.Y - w.Area.Y) < 0.015));
+        return same >= 0.5 * near.Count;
+
+        // Words with digits are left out: they are the data, not the form.
+        (double Width, double Height, List<Word> Words) Read(byte[] pdf)
+        {
+            using var text = new PdfText(pdf);
+            return text.OnPage(page, p => (p.Width, p.Height, p.Words().Where(w => w.Text.Length > 1 && !w.Text.Any(char.IsDigit)).ToList())) is { Item3: not null } read ? read : (0, 0, []);
+        }
+    }
 }

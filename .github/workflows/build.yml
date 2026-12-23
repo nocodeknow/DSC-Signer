@@ -17,7 +17,7 @@ jobs:
       - run: ./build.sh
       - run: |
           cd dist
-          gh release create "$GITHUB_REF_NAME" DSC-Signer.zip --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
+          gh release create "$GITHUB_REF_NAME" DSC-Signer.zip --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "DSC Signer $GITHUB_REF_NAME" \
             --notes "$(git log -1 --format=%s)
 

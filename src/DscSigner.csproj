@@ -6,7 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>DSC Signer</AssemblyName>
     <RootNamespace>DscSigner</RootNamespace>
-    <Version>0.4.0</Version>
+    <Version>1.0.0</Version>
     <Product>DSC Signer</Product>
     <AssemblyTitle>DSC Signer</AssemblyTitle>
     <Description>Signs PDF files with a digital signature certificate on a USB token</Description>
@@ -28,6 +28,7 @@
     <PackageReference Include="PDFtoImage" Version="[5.2.0]" />
     <PackageReference Include="bblanchon.PDFium.Win32" Version="160.0.8193" />
     <PackageReference Include="bblanchon.PDFium.Linux" Version="160.0.8193" />
+    <PackageReference Include="SharpCompress" Version="1.0.0" />
     <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.16" />
   </ItemGroup>
   <ItemGroup>

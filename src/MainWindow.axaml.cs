@@ -153,7 +153,7 @@ public partial class MainWindow : Window
         {
             Title = "Open PDFs",
             AllowMultiple = true,
-            FileTypeFilter = [FilePickerFileTypes.Pdf],
+            FileTypeFilter = [new FilePickerFileType("PDF, ZIP or RAR") { Patterns = ["*.pdf", "*.zip", "*.rar"] }],
         });
         await OpenAsync(files.Select(f => f.TryGetLocalPath()).OfType<string>().ToList());
     }
@@ -164,7 +164,7 @@ public partial class MainWindow : Window
         await OpenAsync(items.Select(f => f.TryGetLocalPath()).OfType<string>().ToList());
     }
 
-    /// <summary>Replaces the PDFs that are open now. A folder stands for the PDFs directly inside it.</summary>
+    /// <summary>Replaces the PDFs that are open now. A folder stands for the PDFs directly inside it, a ZIP or RAR file for all PDFs in it.</summary>
     public async Task OpenAsync(IReadOnlyList<string> paths)
     {
         if (paths.Count == 0) return;
@@ -180,12 +180,20 @@ public partial class MainWindow : Window
                 ? Directory.EnumerateFiles(p).Where(f => f.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)).Order()
                 : Enumerable.Repeat(p, 1)).Distinct().ToList();
             if (files.Count == 0) throw new SigningException("There are no PDFs in that folder.");
-            FilePanel.IsVisible = files.Count > 1;
+
+            var opened = new List<Document>();
             foreach (var path in files)
             {
-                ShowProgress("Opening", _documents.Count, files.Count);
-                var document = new Document(path);
-                try { await Task.Run(() => Inspect(document)); }
+                if (!Archives.IsArchive(path)) { opened.Add(new Document(path)); continue; }
+                ShowStatus($"Reading {Path.GetFileName(path)}…");
+                try { opened.AddRange((await Task.Run(() => Archives.ReadPdfs(path))).Select(pdf => new Document(path, pdf))); }
+                catch (Exception e) { opened.Add(new Document(path) { Refused = true, Problem = Explain(e) }); }
+            }
+            FilePanel.IsVisible = opened.Count > 1;
+            foreach (var document in opened)
+            {
+                ShowProgress("Opening", _documents.Count, opened.Count);
+                try { if (!document.Refused) await Task.Run(() => Inspect(document)); }
                 catch (Exception e) { (document.Refused, document.Problem) = (true, Explain(e)); }
                 _documents.Add(document);
                 FileList.Items.Add(document.CreateRow());
@@ -198,7 +206,7 @@ public partial class MainWindow : Window
 
     static void Inspect(Document document)
     {
-        var pdf = File.ReadAllBytes(document.Path);
+        var pdf = document.Read();
         document.Hash = SHA256.HashData(pdf);
         PdfSigner.CheckCanSign(pdf);
         document.PageCount = Conversion.GetPageCount(pdf);
@@ -237,7 +245,7 @@ public partial class MainWindow : Window
         FileList.ScrollIntoView(FileList.SelectedIndex);
         if (document.Refused)
         {
-            ShowEmpty("This PDF cannot be signed", document.Problem!);
+            ShowEmpty(Archives.IsArchive(document.Name) ? "This file cannot be opened" : "This PDF cannot be signed", document.Problem!);
             PageBar.IsVisible = true;
             UpdateButtons();
         }
@@ -249,7 +257,7 @@ public partial class MainWindow : Window
         _current = null;
         Title = "DSC Signer";
         PageBar.IsVisible = false;
-        ShowEmpty("Drop PDFs or a folder here", "Or press Open PDFs. In TDS certificates the signature is placed for you.");
+        ShowEmpty("Drop PDFs, a folder, or a ZIP or RAR file here", "Or press Open PDFs. In TDS certificates the signature is placed for you.");
     }
 
     void ShowEmpty(string title, string text)
@@ -301,7 +309,7 @@ public partial class MainWindow : Window
     /// <summary>Makes sure that what gets signed is what was checked and shown.</summary>
     static byte[] ReadUnchanged(Document document)
     {
-        var pdf = File.ReadAllBytes(document.Path);
+        var pdf = document.Read();
         return SHA256.HashData(pdf).AsSpan().SequenceEqual(document.Hash) ? pdf
             : throw new SigningException("This PDF was changed after it was opened. Open it again.");
     }
@@ -430,14 +438,30 @@ public partial class MainWindow : Window
         catch (Exception) { } // the box works without it
     }
 
-    void OnCopyBoxClick(object? sender, RoutedEventArgs e) => CopyBoxToOthers();
+    async void OnCopyBoxClick(object? sender, RoutedEventArgs e) => await CopyBoxToOthersAsync();
 
-    IEnumerable<Document> CanTakeBox => _current is { Box: not null } current ? _documents.Where(d => d.NeedsBox && d.PageCount > current.Page) : [];
+    IEnumerable<Document> CanTakeBox => _current is { Box: not null } current ? _documents.Where(d => d.NeedsBox && d.DifferentFrom != current && d.PageCount > current.Page) : [];
 
-    public void CopyBoxToOthers()
+    /// <summary>Only for PDFs with the same layout: elsewhere the box could land on top of something.</summary>
+    public async Task CopyBoxToOthersAsync()
     {
-        foreach (var document in CanTakeBox.ToList()) document.Place(_current!.Page, _current.Box!.Value);
-        UpdateButtons();
+        var (source, others) = (_current!, CanTakeBox.ToList());
+        var (page, box) = (source.Page, source.Box!.Value);
+        var different = 0;
+        await RunBusy("Comparing layouts…", async () =>
+        {
+            var original = await Task.Run(() => ReadUnchanged(source));
+            for (var i = 0; i < others.Count; i++)
+            {
+                ShowProgress("Comparing", i, others.Count);
+                var document = others[i];
+                if (await Task.Run(() => SignaturePlaces.SameLayout(original, ReadUnchanged(document), page, box))) document.Place(page, box);
+                else (document.DifferentFrom, different) = (source, different + 1);
+            }
+        });
+        var copied = others.Count(d => d.Box is not null);
+        if (different > 0) ShowWarning($"Box used for {copied} of {others.Count} PDFs. {different} {(different == 1 ? "looks" : "look")} different, or had no text to compare. Open {(different == 1 ? "it" : "them")} and place the box yourself.");
+        else if (copied == others.Count) ShowDone($"Box used for {copied} other {(copied == 1 ? "PDF" : "PDFs")}.");
     }
 
     // ---- Signing ----
@@ -473,7 +497,7 @@ public partial class MainWindow : Window
         StopButton.IsEnabled = false;
     }
 
-    static string SignedName(Document document) => Path.GetFileNameWithoutExtension(document.Path) + " - signed";
+    static string SignedName(Document document) => Path.GetFileNameWithoutExtension(document.Name) + " - signed";
 
     /// <summary>Signs the single open PDF to the chosen file.</summary>
     public async Task SignToAsync(string target)
