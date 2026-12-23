@@ -14,8 +14,8 @@ public class App : Application
         {
             var window = new MainWindow(Certificates.FromWindowsStore);
             desktop.MainWindow = window;
-            // Lets "Open with" and dropping a PDF on the app icon work.
-            if (desktop.Args is [var path, ..]) window.Opened += async (_, _) => await window.OpenAsync(path);
+            // Lets "Open with" and dropping PDFs on the app icon work.
+            if (desktop.Args is { Length: > 0 } paths) window.Opened += async (_, _) => await window.OpenAsync(paths);
         }
         base.OnFrameworkInitializationCompleted();
     }

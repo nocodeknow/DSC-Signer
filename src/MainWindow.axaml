@@ -1,22 +1,28 @@
 <Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="DscSigner.MainWindow" Title="DSC Signer"
-        Width="1100" Height="800" MinWidth="820" MinHeight="520" Background="#EEF1F5"
+        Width="1240" Height="800" MinWidth="820" MinHeight="520" Background="#EEF1F5"
         WindowStartupLocation="CenterScreen">
   <Grid RowDefinitions="Auto,*,Auto">
     <Border Background="White" BorderBrush="#D5DBE3" BorderThickness="0,0,0,1" Padding="16,12">
-      <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="12">
-        <Button x:Name="OpenButton" Content="Open PDF…" Click="OnOpenClick" />
+      <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="12">
+        <Button x:Name="OpenButton" Content="Open PDFs…" Click="OnOpenClick" />
         <ComboBox x:Name="CertificateList" Grid.Column="1" HorizontalAlignment="Stretch"
                   PlaceholderText="No certificate found. Plug in the token, then press Refresh."
                   SelectionChanged="OnCertificateChanged" AutomationProperties.Name="Certificate" />
         <Button x:Name="RefreshButton" Grid.Column="2" Content="Refresh" Click="OnRefreshClick" />
         <Button x:Name="SignButton" Grid.Column="3" Content="Sign and save…" Classes="accent" IsEnabled="False" Click="OnSignClick" />
+        <Button x:Name="StopButton" Grid.Column="4" Content="Stop" IsVisible="False" Click="OnStopClick" />
       </Grid>
     </Border>
 
-    <ScrollViewer x:Name="Scroller" Grid.Row="1" HorizontalScrollBarVisibility="Auto">
+    <Grid Grid.Row="1" ColumnDefinitions="Auto,*">
+    <Border x:Name="FilePanel" Width="300" IsVisible="False" Background="White" BorderBrush="#D5DBE3" BorderThickness="0,0,1,0">
+      <ListBox x:Name="FileList" Background="Transparent" SelectionChanged="OnFileSelected" AutomationProperties.Name="PDFs" />
+    </Border>
+
+    <ScrollViewer x:Name="Scroller" Grid.Column="1" HorizontalScrollBarVisibility="Auto">
       <Panel Margin="24">
-        <TextBlock x:Name="EmptyText" Text="Open a PDF, or drop one here." FontSize="18" Foreground="#5B6675"
+        <TextBlock x:Name="EmptyText" Text="Open one or more PDFs, or drop them here." FontSize="18" Foreground="#5B6675"
                    HorizontalAlignment="Center" VerticalAlignment="Center" />
         <Border x:Name="PageFrame" IsVisible="False" HorizontalAlignment="Center" VerticalAlignment="Top"
                 Background="White" BoxShadow="0 1 6 0 #40000000">
@@ -35,6 +41,7 @@
         </Border>
       </Panel>
     </ScrollViewer>
+    </Grid>
 
     <Border Grid.Row="2" Background="White" BorderBrush="#D5DBE3" BorderThickness="0,1,0,0" Padding="16,8">
       <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">

@@ -1,8 +1,8 @@
 # DSC Signer
 
-Windows app that signs a PDF with a DSC on a USB token. First target: ePass2003.
+Windows app that signs PDFs with a DSC on a USB token. First target: ePass2003.
 
-**Status:** version 0.2.0. Tests pass with throwaway certificates. **Not yet confirmed with a real USB token.**
+**Status:** version 0.3.0. Signing one PDF is confirmed with a real ePass2003 token on Windows. **Bulk signing is not yet confirmed with a real token.**
 
 ## Download
 
@@ -12,13 +12,21 @@ Get `DSC-Signer.exe` from the [Releases page](https://github.com/nocodeknow/DSC-
 
 1. Plug in the token. Its driver (ePass2003 software) must be installed.
 2. Run `DSC-Signer.exe`. Nothing else needs installing.
-3. Open a PDF and drag a box where the signature should go. In TDS certificates the box is placed for you (see below).
+3. Open one or more PDFs and drag a box where the signature should go. In TDS certificates the box is placed for you (see below).
 4. Choose the certificate and press **Sign and save**.
 5. Enter the PIN in the token's own window. This app never sees the PIN.
 
 The original PDF is never changed. The signed copy is checked before it is saved.
 
 Adobe Reader may say "validity unknown" until the Indian CCA root certificate is trusted on that PC. That is about trust settings, not a broken signature.
+
+## Bulk signing
+
+Select many PDFs in **Open PDFs**, or drop them on the window. The list shows which are ready, which need a box, and which cannot be signed. **Sign PDFs** asks for a folder and signs all that are ready.
+
+- The token is opened once per batch, so most drivers should ask for the PIN once. This depends on the driver.
+- The batch stops at the first token error, because repeated wrong PINs can lock a token.
+- Existing files are never replaced; a number is added to the name instead.
 
 ## Automatic placing
 
@@ -32,7 +40,7 @@ It refuses these, with a message, instead of damaging them:
 - PDFs with a password or restrictions
 - XFA forms, and PDFs with an empty signature field named `Signature1`
 
-Later: bulk signing, trusted timestamp, multiple signers.
+Later: trusted timestamp, multiple signers.
 
 ## How it works
 
@@ -55,6 +63,7 @@ dotnet build tests
 tests/bin/Debug/net10.0/Tests signing /tmp/dsc-test
 tests/bin/Debug/net10.0/Tests window  /tmp/dsc-test
 tests/bin/Debug/net10.0/Tests real    /tmp/dsc-test "<folder of PDFs>"
+tests/bin/Debug/net10.0/Tests bulk    /tmp/dsc-test "<folder of TDS certificates>"
 ```
 
 The tests need `pdfsig` (package `poppler-utils`).

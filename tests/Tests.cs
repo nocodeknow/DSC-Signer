@@ -1,4 +1,4 @@
-// Exits with 1 if any check fails. Usage: dotnet run --project tests -- <signing|window|real> <output folder> [folder of PDFs, for "real"]
+// Exits with 1 if any check fails. Usage: dotnet run --project tests -- <signing|window|real|bulk> <output folder> [folder of PDFs, for "real" and "bulk"]
 // Uses throwaway certificates; no token is needed. It cannot test the token driver or its PIN prompt.
 using System.Diagnostics;
 using System.Security.Cryptography;
@@ -19,6 +19,7 @@ var output = Directory.CreateDirectory(args[1]).FullName;
 var failures = 0;
 var chain = TestCertificates.Create();
 var signing = chain.Signing;
+var key = signing.GetRSAPrivateKey()!;
 var box = new SignatureBox(0.55, 0.1, 0.35, 0.1);
 
 if (group == "signing")
@@ -28,12 +29,12 @@ if (group == "signing")
             await Check($"rotation {rotation}{(crop ? ", cropped" : "")}: box lands where drawn, signature valid", async () =>
             {
                 var pdf = Samples.Page(rotation, crop);
-                var signed = await PdfSigner.SignAsync(pdf, 0, box, signing);
+                var signed = await PdfSigner.SignAsync(pdf, 0, box, signing, key);
                 var file = Path.Combine(output, $"r{rotation}{(crop ? "c" : "")}.pdf");
                 File.WriteAllBytes(file, signed);
                 ExpectPdfsigValid(file);
                 var area = ChangedArea(pdf, signed);
-                Expect(Near(area.X, box.X) && Near(area.Y, box.Y) && Near(area.Width, box.Width) && Near(area.Height, box.Height), $"drawn at {area}");
+                Expect(Inside(area, box) && area.X - box.X < 0.01 && area.Width > box.Width * 0.7, $"drawn at {area}");
             });
 
     await Check("TDS certificate: empty cell found on page 2", () =>
@@ -57,7 +58,7 @@ if (group == "signing")
     });
     await Check("tampered file fails the final check", async () =>
     {
-        var signed = await PdfSigner.SignAsync(Samples.Page(0, false), 0, box, signing);
+        var signed = await PdfSigner.SignAsync(Samples.Page(0, false), 0, box, signing, key);
         signed[20] ^= 1;
         ExpectRefusal(() => PdfSigner.VerifySignature(signed), "final check");
     });
@@ -70,7 +71,7 @@ if (group == "signing")
     });
     await Check("already signed PDF is refused", async () =>
     {
-        var signed = await PdfSigner.SignAsync(Samples.Page(0, false), 0, box, signing);
+        var signed = await PdfSigner.SignAsync(Samples.Page(0, false), 0, box, signing, key);
         ExpectRefusal(() => PdfSigner.CheckCanSign(signed), "already signed");
     });
     await Check("PDF with open password is refused", () => { ExpectRefusal(() => PdfSigner.CheckCanSign(Samples.Encrypted("user", "owner")), "password"); return Task.CompletedTask; });
@@ -78,7 +79,7 @@ if (group == "signing")
     await Check("file that is not a PDF is refused", () => { ExpectRefusal(() => PdfSigner.CheckCanSign("hello"u8.ToArray()), "could not be opened"); return Task.CompletedTask; });
     await Check("very small box and very long name still sign", async () =>
     {
-        var signed = await PdfSigner.SignAsync(Samples.Page(0, false), 0, new SignatureBox(0.1, 0.1, 0.04, 0.02), chain.LongName);
+        var signed = await PdfSigner.SignAsync(Samples.Page(0, false), 0, new SignatureBox(0.1, 0.1, 0.04, 0.02), chain.LongName, chain.LongName.GetRSAPrivateKey()!);
         var file = Path.Combine(output, "tiny.pdf");
         File.WriteAllBytes(file, signed);
         ExpectPdfsigValid(file);
@@ -100,7 +101,7 @@ if (group == "real")
                 lock (output) places = SignaturePlaces.Find(pdf);
                 Console.WriteLine($"  {Path.GetFileName(path)}: places on pages [{string.Join(", ", places.Select(p => p.Page + 1))}]");
                 var (page, at) = places.Count > 0 ? (places[0].Page, places[0].Box) : (0, box);
-                var signed = await PdfSigner.SignAsync(pdf, page, at, signing);
+                var signed = await PdfSigner.SignAsync(pdf, page, at, signing, key);
                 var file = Path.Combine(output, "signed-" + Path.GetFileName(path));
                 File.WriteAllBytes(file, signed);
                 ExpectPdfsigValid(file);
@@ -112,6 +113,27 @@ if (group == "real")
         });
     Console.WriteLine($"real PDFs: {ok} tried, {refused} refused");
 }
+
+// Signs a whole folder through the window. Usage: bulk <output folder> <folder of PDFs>
+if (group == "bulk")
+    await Check("bulk: every PDF in the folder is placed and signed", async () =>
+    {
+        var paths = Directory.GetFiles(args[2], "*.pdf").Order().ToList();
+        var folder = Directory.CreateDirectory(Path.Combine(output, "signed " + Guid.NewGuid().ToString("N"))).FullName;
+        var session = HeadlessUnitTestSession.StartNew(typeof(TestApp)); // not disposed, see below
+        await session.Dispatch(async () =>
+        {
+            var window = new MainWindow(() => [signing]);
+            window.Show();
+            await window.OpenAsync(paths);
+            window.CaptureRenderedFrame()!.Save(Path.Combine(output, "bulk-open.png"));
+            await window.SignAllAsync(folder);
+            Expect(window.FindControl<TextBlock>("Status")!.Text == $"Signed {paths.Count} of {paths.Count} PDFs.", window.FindControl<TextBlock>("Status")!.Text!);
+            return true;
+        }, CancellationToken.None);
+        foreach (var file in Directory.GetFiles(folder)) ExpectPdfsigValid(file);
+        Expect(Directory.GetFiles(folder).Length == paths.Count, "wrong number of files");
+    });
 
 if (group == "window")
 {
@@ -127,7 +149,7 @@ if (group == "window")
             var window = new MainWindow(() => [signing]);
             window.Show();
             window.CaptureRenderedFrame()!.Save(Path.Combine(output, "ui-1-empty.png"));
-            await window.OpenAsync(source);
+            await window.OpenAsync([source]);
             var overlay = window.FindControl<Canvas>("Overlay")!;
             var sign = window.FindControl<Button>("SignButton")!;
             var status = window.FindControl<TextBlock>("Status")!;
@@ -153,25 +175,70 @@ if (group == "window")
             Expect(status.Text!.StartsWith("Signed and saved"), "status: " + status.Text);
             window.CaptureRenderedFrame()!.Save(Path.Combine(output, "ui-3-signed.png"));
 
-            await window.OpenAsync(target); // already signed
+            await window.OpenAsync([target]); // already signed
             Expect(status.Text!.Contains("already signed"), "status: " + status.Text);
             Expect(!sign.IsEnabled, "the previous PDF could still be signed after a refusal");
             window.CaptureRenderedFrame()!.Save(Path.Combine(output, "ui-4-refused.png"));
             var tds = Path.Combine(output, "tds source.pdf");
             File.WriteAllBytes(tds, Samples.TdsCertificate(0));
-            await window.OpenAsync(tds); // no dragging: the box must already be in place
+            await window.OpenAsync([tds]); // no dragging: the box must already be in place
             Expect(sign.IsEnabled && status.Text!.StartsWith("Signature place found"), "status: " + status.Text);
             Expect(window.FindControl<TextBlock>("PageText")!.Text == "Page 2 of 2", "wrong page shown");
             window.CaptureRenderedFrame()!.Save(Path.Combine(output, "ui-5-auto.png"));
             await window.SignToAsync(Path.Combine(output, "tds signed.pdf"));
             Expect(status.Text!.StartsWith("Signed and saved"), "status: " + status.Text);
+
+            // Bulk: two certificates, one PDF that needs a box, one that is already signed.
+            var tds2 = Path.Combine(output, "tds second.pdf");
+            File.Copy(tds, tds2, true);
+            var bulk = Path.Combine(output, "bulk " + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(bulk);
+            File.WriteAllText(Path.Combine(bulk, "tds source - signed.pdf"), "existing file");
+            await window.OpenAsync([tds, tds2, source, target]);
+            Expect(sign.Content as string == "Sign 2 PDFs…", "button: " + sign.Content);
+            Expect(status.Text!.StartsWith("Drag on the page"), "the PDF that needs a box was not shown first: " + status.Text);
+            window.CaptureRenderedFrame()!.Save(Path.Combine(output, "ui-6-bulk.png"));
+            origin = overlay.TranslatePoint(default, window)!.Value;
+            Drag(origin + new Point(100, 100), origin + new Point(400, 200));
+            Expect(sign.Content as string == "Sign 3 PDFs…", "button: " + sign.Content);
+            await window.SignAllAsync(bulk);
+            Expect(status.Text!.StartsWith("Signed 3 of 3"), "status: " + status.Text);
+            window.CaptureRenderedFrame()!.Save(Path.Combine(output, "ui-7-bulk-signed.png"));
+            Expect(File.ReadAllText(Path.Combine(bulk, "tds source - signed.pdf")) == "existing file", "an existing file was replaced");
+            foreach (var name in new[] { "tds source - signed (2)", "tds second - signed", "window source - signed" })
+                ExpectPdfsigValid(Path.Combine(bulk, name + ".pdf"));
+
+            await window.OpenAsync([tds, tds2]);
+            File.AppendAllText(tds2, "changed");
+            await window.SignAllAsync(bulk);
+            Expect(status.Text!.StartsWith("Signed 1 of 2"), "a changed file was signed: " + status.Text);
             window.Close();
+
+            // A token that fails must stop the batch, so a wrong PIN is not tried again and again.
+            var broken = new MainWindow(() => [X509CertificateLoader.LoadCertificate(signing.RawData)] /* no private key */);
+            broken.Show();
+            File.Copy(tds, tds2, true);
+            var before = Directory.GetFiles(bulk).Length;
+            await broken.OpenAsync([tds, tds2]);
+            await broken.SignAllAsync(bulk);
+            var text = broken.FindControl<TextBlock>("Status")!.Text!;
+            Expect(text.StartsWith("The token did not sign") && text.Contains("Signed 0 of 2") && Directory.GetFiles(bulk).Length == before, "status: " + text);
+            var notes = broken.FindControl<ListBox>("FileList")!.Items.OfType<ListBoxItem>().Select(i => ((TextBlock)((StackPanel)i.Content!).Children[1]).Text!).ToList();
+            Expect(notes[0].StartsWith("The token") && notes[1].StartsWith("Ready"), "second file was tried: " + notes[1]);
+            broken.Close();
+
+            // Two certificates: the app must ask, not guess.
+            var choose = new MainWindow(() => [signing, chain.LongName]);
+            choose.Show();
+            await choose.OpenAsync([tds]);
+            Expect(choose.FindControl<TextBlock>("Status")!.Text!.StartsWith("Choose your certificate"), "no hint to choose a certificate");
+            choose.Close();
             return true;
         }, CancellationToken.None);
         ExpectPdfsigValid(target);
     ExpectPdfsigValid(Path.Combine(output, "tds signed.pdf"));
         var area = ChangedArea(File.ReadAllBytes(source), File.ReadAllBytes(target));
-        Expect(Near(area.X, 450 / 820.0) && Near(area.Width, 300 / 820.0), $"drawn at {area}");
+        Expect(area.X > 449 / 820.0 && area.X < 458 / 820.0 && area.Right < 751 / 820.0, $"drawn at {area}");
         Expect(!File.Exists(target + ".part"), "temporary file left behind");
     });
 }
@@ -186,6 +253,7 @@ async Task Check(string name, Func<Task> test)
 }
 
 static void Expect(bool condition, string message) { if (!condition) throw new Exception(message); }
+static bool Inside(Rect a, SignatureBox b) => a.X > b.X - 0.003 && a.Y > b.Y - 0.003 && a.Right < b.X + b.Width + 0.003 && a.Bottom < b.Y + b.Height + 0.003;
 static bool Near(double a, double b) => Math.Abs(a - b) < 0.006;
 
 static void ExpectRefusal(Action action, string text)

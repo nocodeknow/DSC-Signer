@@ -27,14 +27,15 @@ public static class PdfSigner
     public static void CheckCanSign(byte[] pdf) => OpenForSigning(pdf).Dispose();
 
     /// <summary>Returns a signed copy of the PDF. The token driver may ask for the PIN during this call.</summary>
-    public static async Task<byte[]> SignAsync(byte[] pdf, int pageIndex, SignatureBox box, X509Certificate2 certificate)
+    /// <param name="key">The certificate's private key. Reuse one for a whole batch, so the PIN is not asked for each file.</param>
+    public static async Task<byte[]> SignAsync(byte[] pdf, int pageIndex, SignatureBox box, X509Certificate2 certificate, RSA key)
     {
         using var document = OpenForSigning(pdf);
         var page = document.Pages[pageIndex];
         var rotation = ((page.Elements.GetInteger("/Rotate") % 360) + 360) % 360;
         var signedAt = DateTimeOffset.Now;
 
-        DigitalSignatureHandler.ForDocument(document, new CertificateSigner(certificate, signedAt), new DigitalSignatureOptions
+        DigitalSignatureHandler.ForDocument(document, new CertificateSigner(certificate, key, signedAt), new DigitalSignatureOptions
         {
             PageIndex = pageIndex,
             Rectangle = ToPageRectangle(page, rotation, box),
@@ -144,7 +145,7 @@ public static class PdfSigner
             new XPoint(left + Math.Max(a.X, b.X) * (right - left), bottom + Math.Max(a.Y, b.Y) * (top - bottom)));
     }
 
-    sealed class CertificateSigner(X509Certificate2 certificate, DateTimeOffset signedAt) : IDigitalSigner
+    sealed class CertificateSigner(X509Certificate2 certificate, RSA key, DateTimeOffset signedAt) : IDigitalSigner
     {
         public string CertificateName => Certificates.NameOf(certificate);
 
@@ -158,7 +159,7 @@ public static class PdfSigner
             stream.ReadExactly(content);
 
             var cms = new SignedCms(new ContentInfo(content), detached: true);
-            var signer = new CmsSigner(SubjectIdentifierType.IssuerAndSerialNumber, certificate)
+            var signer = new CmsSigner(SubjectIdentifierType.IssuerAndSerialNumber, certificate, key)
             {
                 DigestAlgorithm = new Oid("2.16.840.1.101.3.4.2.1"), // SHA-256
                 IncludeOption = X509IncludeOption.ExcludeRoot,
@@ -183,29 +184,42 @@ public static class PdfSigner
             }
             if (rotation is 90 or 270) (width, height) = (height, width);
 
-            gfx.DrawRectangle(new XPen(XColor.FromArgb(70, 90, 120), 0.75), 0.5, 0.5, width - 1, height - 1);
+            // Same arrangement as Adobe: large name on the left, details on the right. One above the other in narrow boxes.
+            var offset = signedAt.ToString("zzz").Replace(':', '\''); // Adobe writes +05'30'
+            var date = $"{signedAt:yyyy.MM.dd HH:mm:ss} {offset}'";
+            string[] details = [$"Digitally signed by {name}", $"Date: {date}"];
+            if (width >= 1.5 * height)
+            {
+                var half = width / 2;
+                Draw(gfx, [name], 0, 0, half, height, 28);
+                Draw(gfx, details, half, 0, half, height, 12);
+            }
+            else
+            {
+                Draw(gfx, [name], 0, 0, width, height / 2, 28);
+                Draw(gfx, details, 0, height / 2, width, height / 2, 12);
+            }
+        }
 
-            var pad = Math.Min(5, Math.Min(width, height) * 0.08);
-            var date = signedAt.ToString("dd-MM-yyyy HH:mm:ss zzz");
-            // Use whichever layout gives the larger text: the second suits short, wide boxes such as table cells.
-            var stacked = Fit(gfx, ["Digitally signed by", name, date], width - 2 * pad, height - 2 * pad);
-            var wide = Fit(gfx, [$"Digitally signed by {name}", date], width - 2 * pad, height - 2 * pad);
-            var (font, lines) = wide.Font.Size > stacked.Font.Size ? wide : stacked;
-
+        /// <summary>Writes the text as large as the area allows, centred vertically.</summary>
+        static void Draw(XGraphics gfx, string[] text, double x, double y, double width, double height, double largest)
+        {
+            var pad = Math.Min(3, Math.Min(width, height) * 0.04);
+            var (font, lines) = Fit(gfx, text, width - 2 * pad, height - 2 * pad, largest);
             var lineHeight = font.Size * LineSpacing;
-            var y = (height - lines.Count * lineHeight) / 2;
+            y += (height - lines.Count * lineHeight) / 2;
             foreach (var line in lines)
             {
-                gfx.DrawString(line, font, XBrushes.Black, new XRect(pad, y, width - 2 * pad, lineHeight), XStringFormats.CenterLeft);
+                gfx.DrawString(line, font, XBrushes.Black, new XRect(x + pad, y, width - 2 * pad, lineHeight), XStringFormats.CenterLeft);
                 y += lineHeight;
             }
         }
 
-        const double LineSpacing = 1.25;
+        const double LineSpacing = 1.15;
 
-        static (XFont Font, List<string> Lines) Fit(XGraphics gfx, string[] text, double width, double height)
+        static (XFont Font, List<string> Lines) Fit(XGraphics gfx, string[] text, double width, double height, double largest)
         {
-            for (var size = 12.0; ; size -= 0.5)
+            for (var size = largest; ; size -= 0.25)
             {
                 var font = new XFont(EmbeddedFont.Family, size);
                 var lines = text.SelectMany(t => Wrap(gfx, font, t, width)).ToList();

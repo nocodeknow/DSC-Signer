@@ -21,7 +21,7 @@ jobs:
             --title "DSC Signer $GITHUB_REF_NAME" \
             --notes "$(git log -1 --format=%s)
 
-          Windows 64-bit. Download DSC-Signer.exe and run it; nothing to install except your token's driver. Test version: not yet confirmed with a real USB token.
+          Windows 64-bit. Download DSC-Signer.exe and run it; nothing to install except your token's driver. See the README for what has been confirmed with a real USB token.
 
           SHA-256: $(sha256sum DSC-Signer.exe | cut -d' ' -f1)"
         env:
