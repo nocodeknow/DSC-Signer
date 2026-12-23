@@ -16,13 +16,14 @@ jobs:
       - run: ./setup.sh
       - run: ./build.sh
       - run: |
-          mv "dist/DSC Signer.exe" DSC-Signer.exe
-          gh release create "$GITHUB_REF_NAME" DSC-Signer.exe --verify-tag --prerelease \
+          cd dist
+          gh release create "$GITHUB_REF_NAME" DSC-Signer.zip --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
             --title "DSC Signer $GITHUB_REF_NAME" \
             --notes "$(git log -1 --format=%s)
 
-          Windows 64-bit. Download DSC-Signer.exe and run it; nothing to install except your token's driver. See the README for what has been confirmed with a real USB token.
+          Windows 64-bit. Download DSC-Signer.zip, extract all of it, then run DSC Signer.exe. Only your token's driver needs installing. See the README for what has been confirmed with a real USB token.
 
-          SHA-256: $(sha256sum DSC-Signer.exe | cut -d' ' -f1)"
+          SHA-256 of DSC-Signer.zip: $(sha256sum DSC-Signer.zip | cut -d' ' -f1)
+          SHA-256 of DSC Signer.exe: $(sha256sum "DSC Signer/DSC Signer.exe" | cut -d' ' -f1)"
         env:
           GH_TOKEN: ${{ github.token }}

@@ -6,7 +6,15 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>DSC Signer</AssemblyName>
     <RootNamespace>DscSigner</RootNamespace>
-    <Version>0.3.0</Version>
+    <Version>0.3.1</Version>
+    <Product>DSC Signer</Product>
+    <AssemblyTitle>DSC Signer</AssemblyTitle>
+    <Description>Signs PDF files with a digital signature certificate on a USB token</Description>
+    <Company>nocodeknow</Company>
+    <Copyright>Copyright © 2026 nocodeknow</Copyright>
+    <PackageProjectUrl>https://github.com/nocodeknow/DSC-Signer</PackageProjectUrl>
+    <ApplicationIcon>Assets/icon.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
     <NoWarn>$(NoWarn);CA1416</NoWarn>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
   </PropertyGroup>
@@ -23,6 +31,7 @@
     <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.16" />
   </ItemGroup>
   <ItemGroup>
+    <AvaloniaResource Include="Assets/icon.ico" />
     <EmbeddedResource Include="Assets/LiberationSans-Regular.ttf" LogicalName="SignatureFont.ttf" />
   </ItemGroup>
 </Project>

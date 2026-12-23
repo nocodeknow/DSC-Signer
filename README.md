@@ -2,16 +2,18 @@
 
 Windows app that signs PDFs with a DSC on a USB token. First target: ePass2003.
 
-**Status:** version 0.3.0. Signing one PDF is confirmed with a real ePass2003 token on Windows. **Bulk signing is not yet confirmed with a real token.**
+**Status:** version 0.3.1. Signing one PDF is confirmed with a real ePass2003 token on Windows. **Bulk signing is not yet confirmed with a real token.**
 
 ## Download
 
-Get `DSC-Signer.exe` from the [Releases page](https://github.com/nocodeknow/DSC-Signer/releases). GitHub Actions builds it from this code. It is not code-signed, so Windows may show a SmartScreen warning.
+Get `DSC-Signer.zip` from the [Releases page](https://github.com/nocodeknow/DSC-Signer/releases), **extract all of it**, and keep the files together. GitHub Actions builds it from this code.
+
+It is not code-signed yet, so Windows SmartScreen or an antivirus may warn about it. Each release lists SHA-256 checksums, so you can check that your copy is the one built here. Report a wrong detection to the antivirus maker as a false positive.
 
 ## Use
 
 1. Plug in the token. Its driver (ePass2003 software) must be installed.
-2. Run `DSC-Signer.exe`. Nothing else needs installing.
+2. Run `DSC Signer.exe`. Nothing else needs installing.
 3. Open one or more PDFs and drag a box where the signature should go. In TDS certificates the box is placed for you (see below).
 4. Choose the certificate and press **Sign and save**.
 5. Enter the PIN in the token's own window. This app never sees the PIN.
@@ -58,7 +60,7 @@ The .NET SDK and all packages live in `.tools/` (not in git). After a fresh clon
 
 ```bash
 source ./env.sh
-./build.sh                                   # makes dist/DSC Signer.exe
+./build.sh                                   # makes dist/DSC-Signer.zip
 dotnet build tests
 tests/bin/Debug/net10.0/Tests signing /tmp/dsc-test
 tests/bin/Debug/net10.0/Tests window  /tmp/dsc-test
